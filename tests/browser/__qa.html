@@ -1,0 +1,7 @@
+<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/style.css"><title>Tide · local QA only</title></head><body><div id="app"></div><dialog id="modal" aria-labelledby="modal-title"></dialog><div id="toast" role="status" aria-live="polite"></div><script>
+if(location.hostname!=='terminal.local')throw Error('Local QA only');
+const who=new URLSearchParams(location.search).get('actor')||'owner';
+const oldFetch=window.fetch.bind(window);
+window.fetch=(url,options={})=>{const h=new Headers(options.headers||{});h.set('oai-authenticated-user-id','qa-'+who+'-user');h.set('oai-authenticated-user-email',who==='owner'?'owner@example.test':who+'@example.test');return oldFetch(url,{...options,headers:h});};
+window.addEventListener('error',e=>{const image=e.target;if(image instanceof HTMLImageElement&&image.src.includes('/api/')&&!image.dataset.retried){image.dataset.retried='yes';fetch(image.src).then(r=>r.blob()).then(b=>image.src=URL.createObjectURL(b));}},true);
+</script><script type="module" src="/app.js"></script></body></html>

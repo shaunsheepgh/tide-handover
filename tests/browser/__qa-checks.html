@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><head><title>Tide local API checks</title></head><body><h1>Isolated local API checks</h1><button id="run">Run checks</button><pre id="results"></pre><script>
+if(location.hostname!=='terminal.local')throw Error('Local only');
+const results=document.querySelector('#results');
+function output(s){results.textContent+=s+'\n';}
+function id(){return Array.from(crypto.getRandomValues(new Uint8Array(24)),x=>x.toString(16).padStart(2,'0')).join('');}
+async function request(who,path,options={}){const headers=new Headers(options.headers||{});headers.set('oai-authenticated-user-id','qa-'+who+'-user');headers.set('oai-authenticated-user-email',who==='owner'?'owner@example.test':who+'@example.test');return fetch(path,{...options,headers});}
+async function command(who,type,payload,requestId=id()){const r=await request(who,'/api/command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:requestId,type,payload})});return {status:r.status,data:await r.json()};}
+function assert(v,m){if(!v)throw Error(m);output('PASS '+m);}
+const held=s=>s.transactions.filter(t=>t.kind==='collection'||(t.kind==='return'&&t.status==='received')).reduce((n,t)=>n+(t.kind==='return'?-1:1)*(t.lines.pallet||0),0);
+document.querySelector('#run').onclick=async e=>{e.target.disabled=true;try{
+ const initial=await (await request('ben','/api/state')).json();const before=held(initial.state);
+ const parallel=await Promise.all([command('ben','collection',{lines:{pallet:1}}),command('ben','collection',{lines:{pallet:1}})]);
+ assert(parallel.every(x=>x.status===200),'concurrent independent writes both succeed');
+ let now=await (await request('ben','/api/state')).json();assert(held(now.state)===before+2,'revision conflict retry preserves both collections');
+ const sameId=id();const repeated=await Promise.all([command('ben','collection',{lines:{pallet:1}},sameId),command('ben','collection',{lines:{pallet:1}},sameId)]);
+ assert(repeated.every(x=>x.status===200)&&repeated[0].data.result.id===repeated[1].data.result.id,'simultaneous retries return one receipt');
+ now=await (await request('ben','/api/state')).json();assert(held(now.state)===before+3,'same request changes custody once');
+ const returns=await Promise.all([command('ben','return',{lines:{pallet:before+3}}),command('ben','return',{lines:{pallet:before+3}})]);
+ assert(returns.filter(x=>x.status===200).length===1,'concurrent returns cannot reserve the same stock twice');
+ const denied=await command('ben','addMember',{name:'Forbidden',email:'forbidden@example.test',role:'admin'});assert(denied.status===403,'driver cannot create an administrator');
+ assert(now.state.drivers.length===1&&now.state.transactions.every(t=>t.driverId==='ben'),'driver reads exclude other drivers');
+ const qr=await request('owner','/api/qr?id=qa-daniel');const svg=await qr.text();assert(qr.status===200&&svg.includes('<svg')&&svg.includes('<path'),'server generates a QR SVG');
+ const deniedQR=await request('ben','/api/qr?id=qa-daniel');assert(deniedQR.status===403,'driver cannot download another account QR');
+ const tooBig=await request('owner','/api/photos',{method:'POST',headers:{'Content-Type':'image/jpeg'},body:new Uint8Array(1000001)});const limitBody=await tooBig.text();assert(tooBig.status===413,'server rejects uploads beyond one million bytes (HTTP '+tooBig.status+') '+(tooBig.status===413?'':limitBody));
+ const workbook=await request('owner','/api/export');const bytes=new Uint8Array(await workbook.arrayBuffer());assert(workbook.status===200&&bytes[0]===80&&bytes[1]===75&&workbook.headers.get('content-type').includes('spreadsheetml'),'authenticated export returns an XLSX package');
+ output('ALL LOCAL API CHECKS PASSED');
+ }catch(error){output('FAIL '+error.message);}};
+</script></body></html>

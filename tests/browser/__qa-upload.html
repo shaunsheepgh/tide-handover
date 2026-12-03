@@ -1,0 +1,3 @@
+<!doctype html><html><head><title>Tide upload ceiling QA</title></head><body><h1>Upload ceiling check</h1><button id="run">Check oversized upload</button><pre id="result"></pre><script>
+document.querySelector('#run').onclick=async()=>{try{const r=await fetch('/api/photos',{method:'POST',headers:{'Content-Type':'image/jpeg','oai-authenticated-user-id':'qa-owner-user','oai-authenticated-user-email':'owner@example.test'},body:new Uint8Array(1000001)});document.querySelector('#result').textContent='HTTP '+r.status+'\n'+await r.text();}catch(e){document.querySelector('#result').textContent=e.message;}};
+</script></body></html>
