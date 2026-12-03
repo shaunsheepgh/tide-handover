@@ -15,7 +15,9 @@ database.migrations_dir = resolve('drizzle');
 writeFileSync(configPath, JSON.stringify(config, null, 2));
 
 const wrangler = resolve('node_modules/wrangler/bin/wrangler.js');
-for (const command of [['d1','migrations','apply','DB','--remote'], ['deploy']]) {
+const commands = process.argv.includes('--skip-migrations') ? [] : [['d1','migrations','apply','DB','--remote']];
+commands.push(['deploy','--keep-vars']);
+for (const command of commands) {
   const subprocess = spawnSync(process.execPath, [wrangler,...command,'--config',configPath], {stdio:'inherit'});
   if (subprocess.status !== 0) process.exit(subprocess.status ?? 1);
 }

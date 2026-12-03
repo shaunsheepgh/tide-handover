@@ -19,7 +19,7 @@ pnpm exec wrangler d1 create tide-handover --binding DB --update-config=false
 Copy the database ID from the create command. Run the following with that ID. The script applies migrations and deploys the built Worker.
 
 ```bash
-TIDE_DATABASE_ID=<database-uuid> pnpm deploy
+TIDE_DATABASE_ID=<database-uuid> pnpm run deploy
 ```
 
 In the deployed Worker's **Settings → Variables and Secrets**, set the following values as secrets. Generate the two random values separately with `openssl rand -hex 32`.
