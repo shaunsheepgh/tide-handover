@@ -41,6 +41,8 @@ This status is based on the relevant conversation history available to the assis
 
 ## Update — 2 November 2026
 
-The app has been upgraded from a browser-only demonstration to shared D1 records and R2 photo storage, with ChatGPT sign-in, server-enforced administrator/driver membership, assigned-account QR cards, six-sheet Excel export and automatic photo compression to 1,000,000 bytes maximum. Role previews are read-only. The shared workspace begins without the demonstration driver or movement records.
+The shared prototype added driver approvals, QR shortcuts, Excel downloads and photo compression. Container suitability and the wider operational trial remain unverified.
 
-The existing Site audience is preserved as owner-private. Real driver rollout still requires names and exact ChatGPT sign-in emails, an app roster entry, and a Site access grant. Container suitability, physical trials and wider operational validation remain unverified.
+## Standalone client release
+
+The app now uses Tide email and password accounts for both roles and deploys to a client-owned Cloudflare Workers account with a new D1 database.

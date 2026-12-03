@@ -1,45 +1,43 @@
-# Tide · Shared Asset Handover
+# Tide · Asset Handover
 
-A small, personal web app for reusable boxes and pallets. It uses the existing Sites address with a Vinext frontend, a Cloudflare Worker API, D1 records and R2 photos. No external hosting or database account is required for this deployment.
+Tide tracks boxes and pallets collected and returned by drivers. It includes an asset catalogue with photo uploads, driver approvals, QR shortcuts, dispatches, receipts and Excel exports.
 
-## First use
+The application runs on Cloudflare Workers and D1. The same Tide email and password form serves both drivers and administrators.
 
-1. Open the public Tide page. The owner signs in using the administrator link.
-2. Check Asset catalogue and replace sample photos and dimensions with the actual items.
-3. Drivers select **Create driver account**, enter their name and email, and choose a password.
-4. Confirm each driver's details directly with them and click **Approve** under **Accounts & QR**. Tide does not currently verify email addresses or send password reset emails.
-5. Drivers can sign in with email and password, or scan their QR to open the same sign-in page. The QR contains a link only. The browser session ends on sign-out or after eight hours. On shared phones, sign out after use.
-6. Plan a dispatch or let the driver confirm a manual collection. The driver acknowledges their actual count; differences need a reason.
-7. Drivers submit returns. The warehouse acknowledges physical receipt, then custody decreases.
-8. Download Excel for six sheets: Dashboard, Drivers, Balances, Activity, Dispatches and Assets. Drivers’ exports contain only their own records.
+## Deploy in the client's Cloudflare account
 
-Previous browser-only sample quantities are not imported into the shared database. The cloud workspace starts with the reference assets and no driver or movement records.
+Use Node.js 24 and pnpm. Clone this repository, then run:
 
-## Photos
+```bash
+pnpm install --frozen-lockfile
+pnpm test
+pnpm build
+pnpm exec wrangler login
+pnpm exec wrangler d1 create tide-handover --binding DB --update-config=false
+```
 
-JPEG, PNG and WebP input; up to 25 MB before processing. The browser preserves aspect ratio, reduces the longest edge to at most 1,600 px, converts to JPEG and progressively reduces quality/dimensions until at most **1,000,000 bytes**. The server independently limits the request body and checks image signatures. HEIC needs conversion to JPEG first. Original photos are not retained.
+Copy the database ID from the create command. Run the following with that ID. The script applies migrations and deploys the built Worker.
 
-## Identity and data
+```bash
+TIDE_DATABASE_ID=<database-uuid> pnpm deploy
+```
 
-- Sites handles administrator sign-in. Self-registered drivers use their own Tide credentials and can sign in after approval. Tide stores salted password hashes and signs browser sessions using the secret runtime variable `TIDE_SESSION_KEY`. Existing ChatGPT-linked accounts can still use the administrator sign-in link.
-- Every API action authorizes membership and role on the server. Drivers cannot read other drivers’ records, promote themselves or acknowledge warehouse returns.
-- One D1 workspace row is appropriate for this small personal workload. Updates use a revision compare-and-swap with bounded retries, avoiding last-write-wins data loss. Request IDs prevent duplicate submissions on a retried request.
-- A submitted return reserves its quantities. Receipt reduces custody once. Archives preserve historical movements and allow returns of archived stock.
-- Changes and actor names are recorded in a server-side audit trail.
-- Reads refresh every 15 seconds while the page is visible; a draft stays on screen. Saving needs a network connection.
-- Data and photos are served with private no-store responses. Secrets belong in runtime environment settings, never client code.
+In the deployed Worker's **Settings → Variables and Secrets**, set the following values as secrets. Generate the two random values separately with `openssl rand -hex 32`.
 
-## Development and checks
+| Secret | Value |
+| --- | --- |
+| `TIDE_OWNER_EMAIL` | The client's administrator email |
+| `TIDE_SETUP_TOKEN` | A random one-time setup code of at least 32 characters |
+| `TIDE_SESSION_KEY` | A separate random key for signing sessions |
 
-The Sites skill manages dependencies, preview, builds, source synchronization and deployment. Preserve `.openai/hosting.json` and the `sites()` Vite integration.
+Open the new Worker URL with `/?setup` appended. Enter the configured email, setup code, the owner's name and their chosen password. After setup, delete the `TIDE_SETUP_TOKEN` secret. The setup endpoint stops creating owners as soon as the first owner exists. The normal sign-in page uses the base URL.
 
-- `pnpm test`: domain, permissions, duplicate submission, return reservation, photo-size and Excel-package checks.
-- `pnpm exec tsc --noEmit`: type check.
-- `pnpm run db:generate`: generate an appended schema migration after changing `db/schema.ts`.
-- Build using the Sites skill’s `build-site.mjs` helper. Apply generated SQL to local D1 for local preview; publishing applies hosted migrations separately.
+The owner can add administrators under **Accounts & QR**. Drivers register from the home page and wait for approval. Confirm a driver's identity before approving their account. This release does not send verification or password recovery emails.
 
-Set `TIDE_OWNER_EMAIL` as a secret using Sites runtime environment tools. Do not place its value in tracked files. Local test fixtures are separate from production and are never shipped.
+New deployments start with a fresh database and sample catalogue assets. Driver accounts, handovers and uploaded photos from a previous deployment are not copied automatically. Use the Excel download to retain a record before moving to a new deployment.
 
-## Validation on 2 November 2026
+## Development
 
-18 automated tests and 11 local API checks passed, including simultaneous updates and upload rejection. The six-sheet workbook was independently opened with openpyxl. An isolated local browser test covered admin dispatch → driver confirmation → pending return → warehouse receipt and cross-session balance updates. A 9,013,757-byte PNG compressed to approximately 891 KB and uploaded successfully. Local browser identity headers were test fixtures; the platform’s hosted sign-in remains the identity provider. Driver access uses the public sign-in page and requires administrator approval.
+Run `pnpm test` for business rules and access rules, `pnpm exec tsc --noEmit` for type checking, and `pnpm test:integration` after building to exercise sign-in, account approvals and photo storage in a local Worker. `pnpm build` produces the Worker and its static files. The committed Wrangler configuration contains a placeholder database ID for local builds. The deploy script inserts the real ID into the generated configuration without committing it.
+
+Photo uploads are processed to a maximum of 1,000,000 bytes and stored in D1. Passwords are salted and hashed. The browser has an eight-hour session limit, and server-side checks limit each driver to their own records. Sign out after use on shared devices.

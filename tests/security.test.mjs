@@ -1,16 +1,32 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {emptyState,bindIdentity,findActor,publicState,applyCommand,validatePhoto,MAX_PHOTO_BYTES} from '../lib/domain.mjs';
+import {emptyState,createPasswordAccount,findActor,publicState,applyCommand,validatePhoto,MAX_PHOTO_BYTES} from '../lib/domain.mjs';
 import {balance,total,dayKey} from '../lib/core.mjs';
 const owner={userId:'site-owner',email:'owner@example.com'};
 const dan={userId:'dan-site-id',email:'dan@example.com'};
 const ben={userId:'ben-site-id',email:'ben@example.com'};
 let count=0;
 const cmd=(s,who,type,payload,id='test-command-'+String(++count).padStart(8,'0'))=>applyCommand(s,who,{id,type,payload});
-function fixture(){const s=emptyState();bindIdentity(s,owner,owner.email);for(const [name,identity] of [['Dan',dan],['Ben',ben]]){cmd(s,owner,'addMember',{name,email:identity.email,role:'driver'});bindIdentity(s,identity,owner.email);}return s;}
-test('only the configured owner can initialise the workspace',()=>{const s=emptyState();assert.throws(()=>bindIdentity(s,dan,owner.email),/owner/);assert.equal(s.members.length,0);bindIdentity(s,owner,owner.email);assert.equal(findActor(s,owner).owner,true);assert.throws(()=>bindIdentity(s,{userId:'stranger',email:'x@example.com'},owner.email),/administrator/);});
-test('invited verified email binds once to stable identity',()=>{const s=fixture();const original=findActor(s,dan).id;assert.equal(bindIdentity(s,{...dan,email:'changed@example.com'},owner.email),false);assert.equal(findActor(s,dan).id,original);assert.throws(()=>bindIdentity(s,{userId:'imposter',email:dan.email},owner.email),/another/);});
-test('drivers cannot create admins, assets, dispatches or acknowledge warehouse receipt',()=>{const s=fixture();for(const type of ['addMember','saveAsset','createDispatch','receiveReturn','toggleMember'])assert.throws(()=>cmd(s,dan,type,{}),/Administrator/);});
+function fixture(){
+ const state=emptyState();
+ for(const [name,identity,role] of [['Owner',owner,'admin'],['Dan',dan,'driver'],['Ben',ben,'driver']]){
+  const member=createPasswordAccount(state,{name,email:identity.email,role,owner:role==='admin',credentials:{salt:'test',digest:'test'}});
+  identity.userId=member.userId;
+  if(role==='driver')cmd(state,owner,'toggleMember',{id:member.id});
+ }
+ return state;
+}
+test('only one owner can be created',()=>{
+ const state=fixture();
+ assert.throws(()=>createPasswordAccount(state,{name:'Other',email:'other@example.com',role:'admin',owner:true,credentials:{}}),/already has an owner/);
+ assert.equal(state.members.filter(member=>member.owner).length,1);
+});
+test('account credentials are never part of the public state',()=>{
+ const state=fixture();
+ assert.equal(publicState(state,findActor(state,owner)).driverCredentials,undefined);
+ assert.equal(publicState(state,findActor(state,dan)).driverCredentials,undefined);
+});
+test('drivers cannot create admins, assets, dispatches or acknowledge warehouse receipt',()=>{const s=fixture();for(const type of ['saveAsset','createDispatch','receiveReturn','toggleMember'])assert.throws(()=>cmd(s,dan,type,{}),/Administrator/);});
 test('driver data is filtered server-side and cannot be selected by changing driver ID',()=>{const s=fixture();const d=findActor(s,dan).driverId,b=findActor(s,ben).driverId;cmd(s,owner,'createDispatch',{driverId:b,date:dayKey(),reference:'BEN-1',lines:{pallet:4}});cmd(s,ben,'collection',{driverId:b,lines:{pallet:2}});assert.throws(()=>cmd(s,dan,'collection',{driverId:b,lines:{pallet:1}}),/own/);const view=publicState(s,findActor(s,dan));assert.deepEqual(view.drivers.map(d=>d.id),[d]);assert.equal(view.transactions.length,0);assert.equal(view.dispatches.length,0);assert.equal(view.members.length,1);assert.equal('commands' in view,false);assert.equal('userId' in view.members[0],false);});
 test('shared collection and return lifecycle is idempotent across retries',()=>{const s=fixture(),d=findActor(s,dan).driverId;const plan=cmd(s,owner,'createDispatch',{driverId:d,date:dayKey(),reference:'D-1',lines:{pallet:4}});const commandId='same-command-0000000001';const receipt=cmd(s,dan,'collection',{dispatchId:plan.id,lines:{pallet:3},reason:'One not loaded'},commandId);assert.equal(receipt.status,'difference');const again=cmd(s,dan,'collection',{dispatchId:plan.id,lines:{pallet:3},reason:'One not loaded'},commandId);assert.equal(receipt.id,again.id);assert.equal(s.transactions.length,1);assert.throws(()=>cmd(s,dan,'collection',{lines:{pallet:4}},commandId),/already/);const ret=cmd(s,dan,'return',{lines:{pallet:2}});assert.equal(total(balance(s,d)),3);assert.throws(()=>cmd(s,dan,'return',{lines:{pallet:2}}),/exceeds/);cmd(s,owner,'receiveReturn',{id:ret.id});assert.equal(total(balance(s,d)),1);assert.throws(()=>cmd(s,owner,'receiveReturn',{id:ret.id}),/already/);});
 test('paused accounts lose access and keep their record history',()=>{const s=fixture(),m=findActor(s,dan);cmd(s,dan,'collection',{lines:{pallet:2}});cmd(s,owner,'toggleMember',{id:m.id});assert.throws(()=>findActor(s,dan),/paused/);assert.throws(()=>cmd(s,dan,'collection',{lines:{pallet:1}}),/paused/);assert.equal(total(balance(s,m.driverId)),2);assert.throws(()=>cmd(s,owner,'toggleMember',{id:findActor(s,owner).id}),/owner/);});

@@ -2,7 +2,7 @@ import { env } from 'cloudflare:workers';
 import { AppError } from './domain.mjs';
 
 const encoder = new TextEncoder();
-const cookieName = '__Host-tide_driver';
+const cookieName = '__Host-tide_session';
 const lifetime = 8 * 60 * 60;
 const hex = (bytes: ArrayBuffer) =>
   Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, '0')).join('');
@@ -22,19 +22,19 @@ export function equalDigest(a: string, b: string) {
 }
 
 async function sign(value: string) {
-  if (!env.TIDE_SESSION_KEY) throw new AppError('Driver sign-in is unavailable.', 503);
+  if (!env.TIDE_SESSION_KEY) throw new AppError('Sign-in is unavailable.', 503);
   const key = await crypto.subtle.importKey('raw', encoder.encode(env.TIDE_SESSION_KEY), {name:'HMAC', hash:'SHA-256'}, false, ['sign']);
   return hex(await crypto.subtle.sign('HMAC', key, encoder.encode(value)));
 }
 
-export async function createDriverCookie(userId: string) {
+export async function createSessionCookie(userId: string) {
   const value = userId + '.' + (Math.floor(Date.now() / 1000) + lifetime);
   return cookieName + '=' + value + '.' + await sign(value) + '; Path=/; HttpOnly; Secure; SameSite=Lax';
 }
 
-export const clearDriverCookie = cookieName + '=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
+export const clearSessionCookie = cookieName + '=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0';
 
-export async function readDriverCookie(header: string | null) {
+export async function readSessionCookie(header: string | null) {
   const raw = header?.split(';').map(part => part.trim()).find(part => part.startsWith(cookieName + '='));
   const token = raw?.slice(cookieName.length + 1);
   if (!token || !/^local-[a-f0-9-]{36}\.\d{10}\.[a-f0-9]{64}$/.test(token)) return null;
@@ -44,7 +44,7 @@ export async function readDriverCookie(header: string | null) {
 }
 
 export async function limitAuth(key: string, maxAttempts: number) {
-  if (!env.DB) throw new AppError('Driver sign-in is unavailable.', 503);
+  if (!env.DB) throw new AppError('Sign-in is unavailable.', 503);
   const now = Math.floor(Date.now() / 1000);
   const hashedKey = hex(await crypto.subtle.digest('SHA-256', encoder.encode(key)));
   const row = await env.DB.prepare(`
